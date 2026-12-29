@@ -154,6 +154,9 @@ type Summary struct {
 	// single-scenario run.
 	Scenarios []ScenarioSummary `json:"scenarios,omitempty"`
 
+	// Assertions holds the final outcomes in configuration order, if any.
+	Assertions []AssertionResult `json:"assertions,omitempty"`
+
 	// Aborted, if set, is why the run was stopped early: an assertion marked
 	// abort that failed while the run was still going (see Assertion.Abort).
 	// The numbers cover only what ran before the stop.
@@ -444,6 +447,16 @@ func (s Summary) Print(w io.Writer) {
 		fmt.Fprintln(w, "Errors:")
 		for msg, count := range s.Errors {
 			fmt.Fprintf(w, "  [%d]  %s\n", count, msg)
+		}
+	}
+	if len(s.Assertions) > 0 {
+		fmt.Fprintln(w, "Assertions:")
+		for _, r := range s.Assertions {
+			status := "FAIL"
+			if r.Passed {
+				status = "PASS"
+			}
+			fmt.Fprintf(w, "  %s %s\n", status, r.Detail())
 		}
 	}
 	if s.Aborted != "" {

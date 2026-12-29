@@ -2,6 +2,7 @@ package report
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -80,9 +81,15 @@ type Assertion struct {
 // describe returns one human-readable description per condition set on a
 // (regardless of whether it currently holds) — used both to explain a
 // Failure and, for a still-passing assertion, to show what was checked in
-// the HTML report.
+// the reports.
 func (a Assertion) describe() []string {
-	fv := func(v float64) string { return formatMetricValue(a.Metric, v) }
+	fv := func(v float64) string {
+		// Keep precise thresholds such as a 0.999 success rate distinct from 1.00.
+		if !IsLatencyMetric(a.Metric) && math.Round(v*100)/100 != v {
+			return strconv.FormatFloat(v, 'g', -1, 64)
+		}
+		return formatMetricValue(a.Metric, v)
+	}
 	var d []string
 	if a.Min != nil {
 		d = append(d, fmt.Sprintf("want >= %s", fv(*a.Min)))
@@ -184,6 +191,41 @@ type Failure struct {
 	Step     string // set for a step-scoped assertion
 	Actual   float64
 	Reasons  []string // one entry per condition set on the assertion (see Assertion.describe)
+}
+
+// AssertionResult describes one check in the final report. Actual uses the
+// same units as Assertion and is nil if the scope recorded no requests.
+type AssertionResult struct {
+	Metric     string   `json:"metric"`
+	Scenario   string   `json:"scenario,omitempty"`
+	Step       string   `json:"step,omitempty"`
+	Thresholds []string `json:"thresholds"`
+	Actual     *float64 `json:"actual"`
+	Passed     bool     `json:"passed"`
+	Reason     string   `json:"reason,omitempty"`
+}
+
+// Label identifies the metric and any scenario or step it was checked on.
+func (r AssertionResult) Label() string {
+	return assertionLabel(r.Metric, r.Scenario, r.Step)
+}
+
+// Detail describes the check for the text and HTML reports.
+func (r AssertionResult) Detail() string {
+	if r.Actual == nil {
+		return fmt.Sprintf("%s: %s", r.Label(), r.Reason)
+	}
+	return r.failure().String()
+}
+
+func (r AssertionResult) failure() Failure {
+	f := Failure{Metric: r.Metric, Scenario: r.Scenario, Step: r.Step}
+	if r.Actual == nil {
+		f.Reasons = []string{r.Reason}
+	} else {
+		f.Actual, f.Reasons = *r.Actual, r.Thresholds
+	}
+	return f
 }
 
 // assertionLabel names the assertion's subject: "latency_p95", or
@@ -333,7 +375,23 @@ func (s Summary) assertionValue(a Assertion) (actual float64, ok bool, err error
 // assertion that didn't hold, in the order given. A nil/empty result means
 // everything passed (or there was nothing to check).
 func (s Summary) Evaluate(assertions []Assertion) ([]Failure, error) {
-	return s.evaluate(assertions, false)
+	return s.evaluate(assertions, false, nil)
+}
+
+// RecordAssertions evaluates the final checks and keeps their outcomes in
+// order on s for all report formats, including checks with identical labels.
+func (s *Summary) RecordAssertions(assertions []Assertion) ([]Failure, error) {
+	s.Assertions = nil
+	if len(assertions) == 0 {
+		return nil, nil
+	}
+	results := make([]AssertionResult, len(assertions))
+	failures, err := s.evaluate(assertions, false, results)
+	if err != nil {
+		return nil, err
+	}
+	s.Assertions = results
+	return failures, nil
 }
 
 // EvaluatePartial is Evaluate for a run still in progress: an assertion
@@ -341,12 +399,12 @@ func (s Summary) Evaluate(assertions []Assertion) ([]Failure, error) {
 // failing, since "no requests so far" says nothing about it. It is what the
 // engine uses to decide whether to abort.
 func (s Summary) EvaluatePartial(assertions []Assertion) ([]Failure, error) {
-	return s.evaluate(assertions, true)
+	return s.evaluate(assertions, true, nil)
 }
 
-func (s Summary) evaluate(assertions []Assertion, partial bool) ([]Failure, error) {
+func (s Summary) evaluate(assertions []Assertion, partial bool, results []AssertionResult) ([]Failure, error) {
 	var failures []Failure
-	for _, a := range assertions {
+	for i, a := range assertions {
 		actual, ok, err := s.assertionValue(a)
 		if err != nil {
 			return nil, err
@@ -354,15 +412,29 @@ func (s Summary) evaluate(assertions []Assertion, partial bool) ([]Failure, erro
 		if !ok && partial {
 			continue
 		}
-		if !ok {
-			failures = append(failures, Failure{Metric: a.Metric, Scenario: a.Scenario, Step: a.Step, Reasons: []string{s.missingReason(a)}})
+		passed := ok && !a.violated(actual)
+		if passed && results == nil {
 			continue
 		}
-		if a.violated(actual) {
-			failures = append(failures, Failure{Metric: a.Metric, Scenario: a.Scenario, Step: a.Step, Actual: actual, Reasons: a.describe()})
+		r := s.assertionResult(a, actual, ok, passed)
+		if results != nil {
+			results[i] = r
+		}
+		if !passed {
+			failures = append(failures, r.failure())
 		}
 	}
 	return failures, nil
+}
+
+func (s Summary) assertionResult(a Assertion, actual float64, ok, passed bool) AssertionResult {
+	r := AssertionResult{Metric: a.Metric, Scenario: a.Scenario, Step: a.Step, Thresholds: a.describe(), Passed: passed}
+	if ok {
+		r.Actual = &actual
+	} else {
+		r.Reason = s.missingReason(a)
+	}
+	return r
 }
 
 // missingReason explains why assertionValue found nothing to check a against:

@@ -35,6 +35,9 @@ func NewAggregator() *Aggregator { return report.NewAggregator() }
 // names.
 type Assertion = report.Assertion
 
+// AssertionResult describes a check recorded by Summary.RecordAssertions.
+type AssertionResult = report.AssertionResult
+
 // StepSummary is one named target or flow step's share of a run — see
 // Summary.Steps.
 type StepSummary = report.StepSummary

@@ -154,15 +154,7 @@ func runAndReportMulti(specs []engine.Spec, built []builtScenario, out runOpts) 
 		}
 	}
 
-	if out.JSON {
-		if err := summary.PrintJSON(os.Stdout); err != nil {
-			return err
-		}
-	} else {
-		summary.Print(os.Stdout)
-	}
-
-	failures, err := summary.Evaluate(out.Assertions)
+	failures, err := printSummary(&summary, out)
 	if err != nil {
 		return err
 	}
@@ -173,7 +165,7 @@ func runAndReportMulti(specs []engine.Spec, built []builtScenario, out runOpts) 
 		settings = append(settings,
 			report.Setting{Name: "Started", Value: started.Format(layout)},
 			report.Setting{Name: "Finished", Value: finished.Format(layout)})
-		if err := writeHTMLReport(out.HTMLReport, out.Title, summary, out.Assertions, failures, settings); err != nil {
+		if err := writeHTMLReport(out.HTMLReport, out.Title, summary, settings); err != nil {
 			return fmt.Errorf("writing html report: %w", err)
 		}
 	}

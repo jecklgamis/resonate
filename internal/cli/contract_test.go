@@ -7,6 +7,7 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -101,6 +102,9 @@ func TestContractReportJSONFields(t *testing.T) {
 	if rep["requests"].(float64) != 20 {
 		t.Errorf("requests = %v, want 20", rep["requests"])
 	}
+	if _, ok := rep["assertions"]; ok {
+		t.Error("unexpected assertions in a run without checks")
+	}
 	// Durations are integer nanoseconds.
 	if d := rep["duration"].(float64); d <= 0 {
 		t.Errorf("duration = %v, want positive nanoseconds", d)
@@ -117,6 +121,53 @@ func TestContractReportJSONFields(t *testing.T) {
 	codes, ok := rep["status_codes"].(map[string]any)
 	if !ok || codes["200"] != float64(20) {
 		t.Errorf("status_codes = %v, want {\"200\": 20}", rep["status_codes"])
+	}
+}
+
+func TestContractAssertionResults(t *testing.T) {
+	// These share a label but have different outcomes.
+	r := runScenarios(t, contractScenario(contractServer(t).URL, `
+assertions:
+  - {metric: requests, min: "20"}
+  - {metric: requests, lt: "20"}
+`), "--json")
+	if ExitCode(r.err) != ExitAssertion {
+		t.Fatalf("expected assertion failure, got %v", r.err)
+	}
+	raw, err := os.ReadFile(filepath.Join(r.dir, "report.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != r.stdout {
+		t.Error("--json output differs from report.json")
+	}
+	var rep struct {
+		Assertions []struct {
+			Metric     string
+			Thresholds []string
+			Actual     float64
+			Passed     bool
+		}
+	}
+	if err := json.Unmarshal(raw, &rep); err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Assertions) != 2 {
+		t.Fatalf("got %d assertions, want 2", len(rep.Assertions))
+	}
+	for i, want := range []string{"want >= 20.00", "want < 20.00"} {
+		a := rep.Assertions[i]
+		if a.Metric != "requests" || a.Actual != 20 || a.Passed != (i == 0) ||
+			len(a.Thresholds) != 1 || a.Thresholds[0] != want {
+			t.Errorf("assertion %d = %+v", i, a)
+		}
+	}
+	html, err := os.ReadFile(filepath.Join(r.dir, "report.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(html, []byte(">PASS</span>")) || !bytes.Contains(html, []byte(">FAIL</span>")) {
+		t.Error("HTML should also show one pass and one failure for requests")
 	}
 }
 
