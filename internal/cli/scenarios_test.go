@@ -325,6 +325,14 @@ assertions:
 		if r.err != nil {
 			t.Fatalf("the healthy scenario is 100%% but: %v\n%s", r.err, r.stderr)
 		}
+		if !strings.Contains(r.stdout, "PASS success_rate{scenario=healthy,step=ok-step}: got 1.00, want == 1.00") {
+			t.Errorf("missing passing scoped assertion:\n%s", r.stdout)
+		}
+		checks := r.summary(t).Assertions
+		if len(checks) != 2 || !checks[0].Passed || !checks[1].Passed ||
+			checks[1].Scenario != "healthy" || checks[1].Step != "ok-step" {
+			t.Errorf("unexpected passing results in report.json: %+v", checks)
+		}
 	})
 
 	t.Run("fails, naming the scenario, when the broken one is asserted", func(t *testing.T) {
@@ -341,6 +349,10 @@ assertions:
 		}
 		if !strings.Contains(r.stderr, "1 of 2 assertion(s) failed") {
 			t.Errorf("stderr = %s", r.stderr)
+		}
+		if !strings.Contains(r.stdout, "PASS success_rate{scenario=healthy}") ||
+			!strings.Contains(r.stdout, "FAIL success_rate{scenario=failing}: got 0.00, want >= 0.90") {
+			t.Errorf("missing assertion outcomes:\n%s", r.stdout)
 		}
 	})
 

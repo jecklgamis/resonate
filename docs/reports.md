@@ -23,6 +23,15 @@ The same values are in the JSON report as `latencies.min`, `mean`, `stddev`, `p5
 be asserted on (for example `latency_p75`; see [Assertions](scenarios.md#assertions)).
 The percentiles are computed from a histogram with about 0.1% error.
 
+If you set assertions, the summary lists each check in order. A failed
+check still exits with code 3 after writing the reports.
+
+```text
+Assertions:
+  PASS success_rate: got 0.99, want >= 0.95
+  FAIL latency_p95{scenario=shop,step=pay}: got 240ms, want < 200ms
+```
+
 ### Steps
 
 With two or more named (or default-labelled) steps, a `Steps:` table follows the totals:
@@ -149,10 +158,30 @@ bins are log-spaced (`le` is each bin's upper edge). Change the path with `--jso
 pass `""` to disable it. Independent of `--json`, which only controls the
 *stdout* format.
 
-Two fields are present only when they apply: `steps` (one entry per step, with its own
+Some fields are present only when they apply, including `steps` (one entry per step, with its own
 `requests`, `success_rate`, `latencies`, `status_codes` and `errors`; see
 [Per-Step Results](scenarios.md#per-step-results)) and `aborted` (the failed assertion that
 stopped the run early). The HTML report shows them as a *Steps* table and an *ABORTED* banner.
+
+When checks are configured, the `assertions` array contains a result for each
+one, including those that passed. The second check above produces this entry.
+
+```json
+{
+  "metric": "latency_p95",
+  "scenario": "shop",
+  "step": "pay",
+  "thresholds": ["want < 200ms"],
+  "actual": 0.24,
+  "passed": false
+}
+```
+
+`scenario` and `step` appear only for scoped checks. `thresholds` describes
+every condition on the metric. `actual` is the number used in the comparison
+(seconds for latency, a 0–1 ratio for success and error rates). When a scope
+recorded no requests, `actual` is `null`, `passed` is `false`, and `reason`
+explains why. To list failures, run `jq '.assertions[]? | select(.passed == false)' report.json`.
 
 ### Stability
 

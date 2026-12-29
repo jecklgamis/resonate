@@ -20,10 +20,9 @@ var htmlTemplate = template.Must(template.New("report").Funcs(template.FuncMap{
 	"roundUs": func(d time.Duration) string { return d.Round(time.Microsecond).String() },
 }).Parse(htmlTemplateSrc))
 
-// HTMLReport is everything WriteHTML needs beyond the Summary itself: the
-// run's identity (for the report's title) and, for a scenario with
-// assertions, the pass/fail results so the report can show them the same
-// way the CLI's stderr output does.
+// HTMLReport supplies the run's identity and settings alongside its Summary.
+// WriteHTML uses the results recorded on Summary unless the caller supplies
+// Assertions and Failures separately.
 type HTMLReport struct {
 	Title       string // e.g. the target URL or scenario file name
 	GeneratedAt time.Time
@@ -69,20 +68,13 @@ type htmlData struct {
 	Title            string
 	GeneratedAt      string
 	S                Summary
-	AssertionResults []assertionResult
+	AssertionResults []AssertionResult
 	StatusCodes      []statusCodeRow
 	Errors           []errorRow
 	Settings         []Setting
 	ThroughputChart  template.HTML
 	LatencyChart     template.HTML
 	HistogramChart   template.HTML
-}
-
-type assertionResult struct {
-	Assertion
-	Label  string // metric, or metric{step=name}
-	Passed bool
-	Detail string
 }
 
 type statusCodeRow struct {
@@ -95,27 +87,22 @@ type errorRow struct {
 	Count   int
 }
 
-func assertionResults(s Summary, assertions []Assertion, failures []Failure) []assertionResult {
+func assertionResults(s Summary, assertions []Assertion, failures []Failure) []AssertionResult {
 	if len(assertions) == 0 {
-		return nil
+		return s.Assertions
 	}
 	failed := make(map[string]bool, len(failures))
 	for _, f := range failures {
 		failed[assertionLabel(f.Metric, f.Scenario, f.Step)] = true
 	}
-	results := make([]assertionResult, 0, len(assertions))
+	results := make([]AssertionResult, 0, len(assertions))
 	for _, a := range assertions {
 		actual, ok, err := s.assertionValue(a)
 		if err != nil {
 			continue
 		}
 		label := assertionLabel(a.Metric, a.Scenario, a.Step)
-		isFailed := failed[label] || !ok
-		detail := Failure{Metric: a.Metric, Scenario: a.Scenario, Step: a.Step, Actual: actual, Reasons: a.describe()}.String()
-		if !ok {
-			detail = fmt.Sprintf("%s: %s", label, s.missingReason(a))
-		}
-		results = append(results, assertionResult{Assertion: a, Label: label, Passed: !isFailed, Detail: detail})
+		results = append(results, s.assertionResult(a, actual, ok, ok && !failed[label]))
 	}
 	return results
 }

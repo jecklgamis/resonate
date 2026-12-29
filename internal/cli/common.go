@@ -42,10 +42,8 @@ type runOpts struct {
 // printed to stderr every second — stderr-only so a --json report on stdout
 // stays parseable even with progress on.
 //
-// If out.Assertions is set, they're checked after the report is printed (so
-// results are visible either way) and a non-nil error is returned on any
-// failure — this is what gives a scenario file's assertions: a non-zero
-// process exit code for CI gating.
+// The report includes all assertion outcomes. A failed check gives CI a
+// non-zero exit code after the reports have been written.
 func runAndReport(a generator.Generator, opts engine.Options, out runOpts) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -97,21 +95,13 @@ func runAndReport(a generator.Generator, opts engine.Options, out runOpts) error
 		fmt.Fprintln(os.Stderr, w)
 	}
 
-	if out.JSON {
-		if err := summary.PrintJSON(os.Stdout); err != nil {
-			return err
-		}
-	} else {
-		summary.Print(os.Stdout)
-	}
-
-	failures, err := summary.Evaluate(out.Assertions)
+	failures, err := printSummary(&summary, out)
 	if err != nil {
 		return err
 	}
 
 	if out.HTMLReport != "" {
-		if err := writeHTMLReport(out.HTMLReport, out.Title, summary, out.Assertions, failures, reportSettings(out.Settings, opts, started, finished)); err != nil {
+		if err := writeHTMLReport(out.HTMLReport, out.Title, summary, reportSettings(out.Settings, opts, started, finished)); err != nil {
 			return fmt.Errorf("writing html report: %w", err)
 		}
 	}
@@ -202,6 +192,20 @@ func (rw *resultsWriter) Close() error {
 	return rw.f.Close()
 }
 
+// printSummary records the final checks before printing so stdout and the
+// saved reports all see the same results.
+func printSummary(summary *report.Summary, out runOpts) ([]report.Failure, error) {
+	failures, err := summary.RecordAssertions(out.Assertions)
+	if out.JSON {
+		if printErr := summary.PrintJSON(os.Stdout); printErr != nil {
+			return nil, printErr
+		}
+	} else {
+		summary.Print(os.Stdout)
+	}
+	return failures, err
+}
+
 // reportAssertionFailures prints any assertion failures to stderr and
 // returns a non-nil error if there were any, giving `resonate run
 // scenario.yaml` a non-zero exit code for CI gating.
@@ -217,18 +221,16 @@ func reportAssertionFailures(failures []report.Failure, total int) error {
 }
 
 // writeHTMLReport renders and writes the self-contained HTML report to path.
-func writeHTMLReport(path, title string, summary report.Summary, assertions []report.Assertion, failures []report.Failure, settings []report.Setting) error {
+func writeHTMLReport(path, title string, summary report.Summary, settings []report.Setting) error {
 	f, err := os.Create(path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 	return report.WriteHTML(f, report.HTMLReport{
-		Title:      title,
-		Summary:    summary,
-		Assertions: assertions,
-		Failures:   failures,
-		Settings:   settings,
+		Title:    title,
+		Summary:  summary,
+		Settings: settings,
 	})
 }
 

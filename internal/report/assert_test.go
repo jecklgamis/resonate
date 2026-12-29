@@ -1,6 +1,7 @@
 package report
 
 import (
+	"bytes"
 	"slices"
 	"strings"
 	"testing"
@@ -23,6 +24,41 @@ func TestEvaluateAllPass(t *testing.T) {
 	}
 	if len(failures) != 0 {
 		t.Errorf("failures = %+v, want none", failures)
+	}
+}
+
+func TestRecordAssertions(t *testing.T) {
+	s := Summary{SuccessRate: 1, Latencies: LatencyStats{P95: 200 * time.Millisecond}}
+	failures, err := s.RecordAssertions([]Assertion{
+		{Metric: "success_rate", Min: f64(0.999), Max: f64(1)},
+		{Metric: "latency_p95", LT: f64(0.15)},
+		{Metric: "error_rate", Is: f64(0)},
+		{Metric: "error_rate", Step: "unused", Is: f64(0)},
+	})
+	if err != nil || len(failures) != 2 || len(s.Assertions) != 4 {
+		t.Fatalf("assertions = %+v, failures = %+v, err = %v", s.Assertions, failures, err)
+	}
+	if r := s.Assertions[0]; !r.Passed || !slices.Equal(r.Thresholds, []string{"want >= 0.999", "want <= 1.00"}) {
+		t.Errorf("multiple thresholds: %+v", r)
+	}
+	if r := s.Assertions[1]; r.Passed || r.Actual == nil || *r.Actual != 0.2 || r.Detail() != failures[0].String() {
+		t.Errorf("latency (seconds): %+v", r)
+	}
+	if r := s.Assertions[2]; !r.Passed || r.Actual == nil || *r.Actual != 0 {
+		t.Errorf("measured zero: %+v", r)
+	}
+	if r := s.Assertions[3]; r.Passed || r.Actual != nil || !strings.Contains(r.Reason, "recorded no requests") {
+		t.Errorf("missing step: %+v", r)
+	}
+	var buf bytes.Buffer
+	if err := s.PrintJSON(&buf); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), `"actual": null`) || !strings.Contains(buf.String(), `"actual": 0,`) {
+		t.Errorf("missing and zero observations must stay distinct: %s", &buf)
+	}
+	if _, err := s.RecordAssertions(nil); err != nil || len(s.Assertions) != 0 {
+		t.Errorf("clearing previous results: %+v, %v", s.Assertions, err)
 	}
 }
 
